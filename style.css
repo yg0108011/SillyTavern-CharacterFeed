@@ -8,7 +8,7 @@
 .cf-overlay {
     position: fixed;
     inset: 0;
-    z-index: 30000;
+    z-index: 40000;
     display: flex;
     flex-direction: column;
     background: rgba(8, 10, 15, 0.98);
@@ -300,8 +300,8 @@ body.cf-overlay-open {
 .cf-fab {
     position: fixed;
     right: 14px;
-    bottom: calc(16px + env(safe-area-inset-bottom));
-    z-index: 29999;
+    bottom: calc(88px + env(safe-area-inset-bottom));
+    z-index: 45000;
     width: 52px;
     height: 52px;
     border: none;
@@ -324,7 +324,7 @@ body.cf-overlay-open {
     left: 50%;
     bottom: 84px;
     transform: translateX(-50%) translateY(8px);
-    z-index: 40000;
+    z-index: 50000;
     max-width: 82vw;
     padding: 10px 14px;
     background: rgba(0, 0, 0, 0.85);
@@ -342,7 +342,7 @@ body.cf-overlay-open {
 .cf-modal {
     position: fixed;
     inset: 0;
-    z-index: 35000;
+    z-index: 46000;
     display: none;
     align-items: center;
     justify-content: center;
