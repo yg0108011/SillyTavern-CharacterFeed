@@ -2,6 +2,34 @@
 
 把酒馆（SillyTavern）角色卡列表改成小红书风格的「信息流」界面，作为第三方扩展安装。
 
+## 从酒馆内一键安装（推荐）
+
+1. 打开酒馆 → 「扩展」面板（堆叠方块图标）→ 点「安装扩展 / Install Extension」
+2. 在输入框里粘贴仓库地址：
+
+   ```
+   https://github.com/yg0108011/SillyTavern-CharacterFeed
+   ```
+
+3. 下面的 `Branch or tag name (optional)` **留空**，然后点「Install just for me」（或管理员点「Install for all users」）
+4. 看到 `'角色卡信息流 Character Feed' has been installed successfully!` 后刷新页面
+5. 回到「扩展」面板，勾选启用「角色卡信息流 Character Feed」
+6. 点右下角 🎭 悬浮按钮打开信息流
+
+> 酒馆的安装逻辑是：把仓库 clone 到 `data/<你的用户>/extensions/<仓库名>`，然后读取**仓库根目录**的 `manifest.json`。本仓库所有扩展文件都放在根目录，所以可以直接用仓库地址安装，不需要填子目录。
+
+## 手动安装
+
+把整个文件夹放到：
+
+```
+SillyTavern/public/scripts/extensions/third-party/CharacterFeed
+```
+
+（或 `data/<你的用户>/extensions/CharacterFeed`），重启酒馆后到「扩展」面板启用。
+
+如果提示 `Directory already exists`，说明之前手动放过同名文件夹，先删掉再装即可。
+
 ## 功能
 
 - 一行最多两张角色卡，双列布局，支持向下滚动
@@ -13,18 +41,6 @@
 - 点右上角 ✎ 进入编辑模式，再点卡片即可编辑「一句话简介」和「标签」
 - 一句话不限字数；标签由用户自行添加 / 删除
 - 不修改原角色卡数据；自定义内容保存在酒馆扩展设置里
-
-## 安装
-
-1. 把整个 `CharacterFeed` 文件夹复制到：
-
-   ```
-   SillyTavern/public/scripts/extensions/third-party/
-   ```
-
-2. 重启酒馆，或刷新页面。
-3. 打开「扩展（Extensions）」面板，勾选启用「角色卡信息流 Character Feed」。
-4. 点击右下角 🎭 悬浮按钮，打开信息流界面。
 
 ## 说明
 
@@ -42,3 +58,7 @@
 
 - 标签首次会读取角色卡自带标签；一旦你手动编辑过该卡标签，之后以你添加的标签为准。
 - 自定义的「一句话 / 标签」随酒馆的 `settings.json` 保存，不会写入角色卡 PNG / JSON 文件。
+
+## License
+
+MIT
