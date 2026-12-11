@@ -1,23 +1,19 @@
 /**
- * 角色卡信息流 Character Feed
+ * 角色卡信息流 Character Feed v1.1.0
  * SillyTavern 第三方扩展：把角色卡列表改成小红书风格的双列信息流。
  * 自定义「一句话简介 + 标签」存储在酒馆扩展设置中，不修改原角色卡数据。
  */
 'use strict';
 
 const MODULE_NAME = 'character_feed';
-const ST = window.SillyTavern;
-
-if (!ST) {
-    console.error('[CharacterFeed] 未找到 SillyTavern 全局对象，扩展未加载。');
-    throw new Error('[CharacterFeed] SillyTavern global not found.');
-}
+const VERSION = '1.1.0';
+const LOG = '[CharacterFeed]';
 
 // 若你的酒馆版本中按钮 id 不同，改这里即可。
 const CONFIG = {
     selectors: {
-        newCharacter: '#create_button',        // 「新建角色」按钮
-        importFile: '#character_import_file',  // 「导入角色卡」隐藏文件输入框
+        newCharacter: '#create_button',
+        importFile: '#character_import_file',
         importButton: '#character_import_button',
     },
 };
@@ -30,16 +26,17 @@ const defaultSettings = () => ({
     characters: {}, // name -> { intro, tags, tagsEdited }
 });
 
+let ST = null;
 let ctx = null;
 let settings = null;
 let initialized = false;
+let booted = false;
 let editingName = null;
 let editingTags = [];
 let searchTimer = null;
 let toastTimer = null;
 
 const $ = (sel, root = document) => root.querySelector(sel);
-const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
 function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -48,6 +45,25 @@ function el(tag, className, text) {
     return node;
 }
 
+// ---------- 等待酒馆全局对象 ----------
+function waitForSillyTavern(timeout = 15000) {
+    return new Promise((resolve) => {
+        if (window.SillyTavern) return resolve(window.SillyTavern);
+        let waited = 0;
+        const timer = setInterval(() => {
+            waited += 100;
+            if (window.SillyTavern) {
+                clearInterval(timer);
+                resolve(window.SillyTavern);
+            } else if (waited >= timeout) {
+                clearInterval(timer);
+                resolve(null);
+            }
+        }, 100);
+    });
+}
+
+// ---------- 设置 ----------
 function getSettings() {
     ctx = ST.getContext();
     if (!ctx.extensionSettings) ctx.extensionSettings = {};
@@ -62,7 +78,7 @@ function getSettings() {
 }
 
 function saveSettings() {
-    try { ctx.saveSettingsDebounced(); } catch (err) { console.error('[CharacterFeed]', err); }
+    try { ctx.saveSettingsDebounced(); } catch (err) { console.error(LOG, err); }
 }
 
 function charStore(name) {
@@ -76,7 +92,6 @@ function getCharacters() {
 }
 
 function isFav(ch) { return !!(ch.fav || ch.favorite || ch.starred); }
-
 function getIntro(ch) { return charStore(ch.name).intro || ''; }
 
 function getTags(ch) {
@@ -212,7 +227,7 @@ function selectCharacter(ch) {
         if (typeof ctx.selectCharacterById === 'function') { ctx.selectCharacterById(String(idx)); return; }
         if (typeof window.selectCharacterById === 'function') { window.selectCharacterById(String(idx)); return; }
     } catch (err) {
-        console.warn('[CharacterFeed] selectCharacter', err);
+        console.warn(LOG, 'selectCharacter', err);
     }
     toast('当前酒馆版本未暴露选择角色接口，可点右上角 ✎ 进入编辑模式');
 }
@@ -346,10 +361,15 @@ function syncControls() {
 }
 
 function openOverlay() {
-    getSettings();
-    $('#cf-overlay')?.classList.add('cf-open');
-    document.body.classList.add('cf-overlay-open');
-    renderFeed();
+    try {
+        getSettings();
+        $('#cf-overlay')?.classList.add('cf-open');
+        document.body.classList.add('cf-overlay-open');
+        renderFeed();
+    } catch (err) {
+        console.error(LOG, 'openOverlay failed', err);
+        toast('打开失败，请查看浏览器控制台');
+    }
 }
 
 function closeOverlay() {
@@ -419,6 +439,24 @@ function buildUI() {
       </div>
     `;
     document.body.appendChild(root);
+}
+
+/** 在酒馆 ✨ 扩展菜单里加一个入口，比悬浮球更好找 */
+function addMenuEntry() {
+    if ($('#cf-menu-entry')) return true;
+    const menu = $('#extensionsMenu');
+    if (!menu) return false;
+
+    const item = el('div', 'list-group-item flex-container flexGap5 interactable cf-menu-entry');
+    item.id = 'cf-menu-entry';
+    item.tabIndex = 0;
+    item.title = '角色卡信息流';
+    const icon = el('div', 'fa-solid fa-table-cells-large extensionsMenuExtensionButton');
+    item.appendChild(icon);
+    item.appendChild(el('span', null, '角色卡信息流'));
+    item.addEventListener('click', openOverlay);
+    menu.appendChild(item);
+    return true;
 }
 
 function bindUI() {
@@ -491,38 +529,65 @@ function bindUI() {
 // ---------- 初始化 ----------
 function init() {
     if (initialized) return;
-    initialized = true;
+    try {
+        getSettings();
+        buildUI();
+        bindUI();
+        syncControls();
 
-    getSettings();
-    buildUI();
-    bindUI();
-    syncControls();
+        if (!addMenuEntry()) {
+            // 扩展菜单可能还没渲染出来，稍后再试
+            let tries = 0;
+            const timer = setInterval(() => {
+                tries += 1;
+                if (addMenuEntry() || tries > 40) clearInterval(timer);
+            }, 250);
+        }
 
-    const es = ctx.eventSource;
-    const et = ctx.event_types;
-    if (es && et) {
-        const refreshIfOpen = () => {
-            if ($('#cf-overlay')?.classList.contains('cf-open')) renderFeed();
-        };
-        [et.CHARACTER_EDITED, et.CHARACTER_DELETED, et.CHARACTER_DUPLICATED, et.CHAT_CHANGED].forEach((type) => {
-            if (type) es.on(type, refreshIfOpen);
-        });
+        const es = ctx.eventSource;
+        const et = ctx.event_types;
+        if (es && et) {
+            const refreshIfOpen = () => {
+                if ($('#cf-overlay')?.classList.contains('cf-open')) renderFeed();
+            };
+            [et.CHARACTER_EDITED, et.CHARACTER_DELETED, et.CHARACTER_DUPLICATED, et.CHAT_CHANGED].forEach((type) => {
+                if (type) es.on(type, refreshIfOpen);
+            });
+        }
+
+        initialized = true;
+        console.log(LOG, `v${VERSION} ready`);
+    } catch (err) {
+        console.error(LOG, '初始化失败', err);
+        toast('角色卡信息流初始化失败，请查看浏览器控制台');
     }
 }
 
-function start() {
+async function boot() {
+    if (booted) return;
+    booted = true;
+    console.log(LOG, `v${VERSION} loading`);
+
+    ST = await waitForSillyTavern();
+    if (!ST) {
+        console.error(LOG, '未找到 SillyTavern 全局对象，扩展未运行。请确认是安装在酒馆网页里，而不是别的页面。');
+        return;
+    }
+
+    // 便于手动调用：控制台输入 CharacterFeed.open()
+    window.CharacterFeed = { open: openOverlay, close: closeOverlay, version: VERSION };
+
     ctx = ST.getContext();
     const es = ctx.eventSource;
     const et = ctx.event_types;
     if (es && et && et.APP_READY) {
         es.on(et.APP_READY, init);
+        // 兜底：页面已就绪而事件没来（部分版本）
+        setTimeout(() => { if (!initialized) init(); }, 3000);
     } else {
         init();
     }
-    // 兜底：若 APP_READY 未触发，页面已就绪时再尝试一次
-    if (document.readyState === 'complete') {
-        setTimeout(() => { if (!initialized) init(); }, 0);
-    }
 }
 
-start();
+// 不在模块顶层抛错，避免一个异常导致整个扩展静默失效
+boot().catch((err) => console.error(LOG, 'boot failed', err));
