@@ -1,12 +1,12 @@
 /**
- * 角色卡信息流 Character Feed v1.1.0
+ * 角色卡信息流 Character Feed v1.2.0
  * SillyTavern 第三方扩展：把角色卡列表改成小红书风格的双列信息流。
  * 自定义「一句话简介 + 标签」存储在酒馆扩展设置中，不修改原角色卡数据。
  */
 'use strict';
 
 const MODULE_NAME = 'character_feed';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const LOG = '[CharacterFeed]';
 
 // 若你的酒馆版本中按钮 id 不同，改这里即可。
@@ -17,6 +17,37 @@ const CONFIG = {
         importButton: '#character_import_button',
     },
 };
+
+// 关键布局的内联兜底样式：即使 style.css 没被加载，界面也必须是满屏可用的状态
+const CRITICAL_CSS = `
+#cf-overlay{position:fixed !important;top:0 !important;left:0 !important;right:0 !important;bottom:0 !important;
+  width:100% !important;height:100% !important;display:flex;flex-direction:column;
+  background:#0b0e14 !important;color:#e5e7eb;z-index:40000 !important;font-size:14px;}
+#cf-overlay .cf-topbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;
+  background:#131720;border-bottom:1px solid rgba(255,255,255,.08);}
+#cf-overlay .cf-search{flex:1 1 140px;display:flex;align-items:center;gap:6px;
+  background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:0 11px;min-width:140px;}
+#cf-overlay .cf-search input{flex:1;min-width:0;height:36px;background:transparent;border:none;outline:none;color:#e5e7eb;}
+#cf-overlay #cf-feed{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px;align-content:start;}
+#cf-overlay .cf-card{display:flex;flex-direction:column;gap:8px;padding:10px;min-height:120px;
+  background:#191e2a;border:1px solid rgba(255,255,255,.08);border-radius:14px;cursor:pointer;color:#e5e7eb;}
+#cf-overlay .cf-card-intro{margin:0;font-size:12.5px;line-height:1.5;color:#cbd5e1;word-break:break-word;}
+#cf-overlay .cf-card-tags{display:flex;flex-wrap:wrap;gap:5px;}
+#cf-overlay .cf-tag{font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(96,165,250,.18);color:#93c5fd;}
+#cf-overlay .cf-card-head{display:flex;align-items:center;gap:8px;}
+#cf-overlay .cf-avatar-wrap{width:40px;height:40px;border-radius:50%;overflow:hidden;background:#2a3140;flex:none;}
+#cf-overlay .cf-card-avatar{width:100%;height:100%;object-fit:cover;display:block;}
+#cf-overlay .cf-card-name{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#cf-overlay .cf-empty{grid-column:1/-1;padding:60px 20px;text-align:center;color:#9ca3af;}
+#cf-toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:50000;
+  background:rgba(0,0,0,.88);color:#fff;padding:10px 14px;border-radius:10px;font-size:13px;}
+#cf-modal{position:fixed;top:0;left:0;right:0;bottom:0;z-index:46000;display:none;
+  align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.62);}
+#cf-modal.cf-visible{display:flex;}
+`;
+
+const MINIMAL_CSS = CRITICAL_CSS;
 
 const defaultSettings = () => ({
     randomEnabled: false,
@@ -43,6 +74,40 @@ function el(tag, className, text) {
     if (className) node.className = className;
     if (text !== undefined && text !== null) node.textContent = text;
     return node;
+}
+
+// ---------- 样式注入 ----------
+function appendStyle(id, css) {
+    if (document.getElementById(id)) return;
+    const style = document.createElement('style');
+    style.id = id;
+    style.textContent = css;
+    document.head.appendChild(style);
+}
+
+/**
+ * 酒馆有时不会把扩展的 style.css 挂上去（主题 / 安卓宿主环境都可能），
+ * 这里主动把样式表抓下来注入，抓不到就退回内置关键样式。
+ */
+function injectStyles() {
+    appendStyle('cf-critical-style', CRITICAL_CSS);
+    if (document.getElementById('cf-style')) return;
+    let href = '';
+    try {
+        href = new URL('./style.css', import.meta.url).href;
+    } catch (err) {
+        console.warn(LOG, '无法定位 style.css', err);
+    }
+    if (!href) return;
+    fetch(href)
+        .then((res) => (res.ok ? res.text() : Promise.reject(new Error(`HTTP ${res.status}`))))
+        .then((css) => {
+            if (css && css.length > 200) appendStyle('cf-style', css);
+        })
+        .catch((err) => {
+            console.warn(LOG, 'style.css 注入失败，使用内置关键样式', err);
+            appendStyle('cf-style', MINIMAL_CSS);
+        });
 }
 
 // ---------- 等待酒馆全局对象 ----------
@@ -112,9 +177,9 @@ function toast(msg) {
     const node = $('#cf-toast');
     if (!node) return;
     node.textContent = msg;
-    node.classList.add('show');
+    node.style.opacity = '1';
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => node.classList.remove('show'), 2600);
+    toastTimer = setTimeout(() => { node.style.opacity = '0'; }, 2600);
 }
 
 function avatarFallback(name) {
@@ -200,24 +265,38 @@ function renderCard(ch) {
     return card;
 }
 
-function renderFeed() {
+function showFeedMessage(msg) {
     const feed = $('#cf-feed');
     if (!feed) return;
-    const list = filteredCharacters();
     feed.replaceChildren();
+    feed.appendChild(el('div', 'cf-empty', msg));
+}
 
-    if (list.length === 0) {
-        const empty = el('div', 'cf-empty');
-        empty.textContent = settings.favOnly
-            ? '没有已收藏的角色卡'
-            : '还没有角色卡，点左上角「新建」或「导入」开始';
-        feed.appendChild(empty);
-        return;
+function renderFeed() {
+    try {
+        const feed = $('#cf-feed');
+        if (!feed) return;
+        const all = getCharacters();
+        const list = filteredCharacters();
+        feed.replaceChildren();
+
+        if (all.length === 0) {
+            showFeedMessage('读不到角色卡列表（ctx.characters 为空）。请先进一次角色管理页，再回到这里试试。');
+            return;
+        }
+        if (list.length === 0) {
+            showFeedMessage(settings.favOnly ? '没有已收藏的角色卡' : '没有匹配的角色卡');
+            return;
+        }
+
+        const frag = document.createDocumentFragment();
+        for (const ch of list) frag.appendChild(renderCard(ch));
+        feed.appendChild(frag);
+        console.debug(LOG, `渲染 ${list.length} 张角色卡`);
+    } catch (err) {
+        console.error(LOG, 'renderFeed 失败', err);
+        showFeedMessage(`渲染失败：${err && err.message ? err.message : err}`);
     }
-
-    const frag = document.createDocumentFragment();
-    for (const ch of list) frag.appendChild(renderCard(ch));
-    feed.appendChild(frag);
 }
 
 function selectCharacter(ch) {
@@ -273,12 +352,17 @@ function openEditor(ch) {
     $('#cf-editor-intro').value = getIntro(ch);
     $('#cf-editor-tag-input').value = '';
     renderEditorTags();
-    $('#cf-modal').classList.add('cf-visible');
+    const modal = $('#cf-modal');
+    modal.classList.add('cf-visible');
+    modal.style.display = 'flex';
     setTimeout(() => $('#cf-editor-intro')?.focus(), 60);
 }
 
 function closeEditor() {
-    $('#cf-modal')?.classList.remove('cf-visible');
+    const modal = $('#cf-modal');
+    if (!modal) return;
+    modal.classList.remove('cf-visible');
+    modal.style.display = 'none';
     editingName = null;
 }
 
@@ -363,7 +447,10 @@ function syncControls() {
 function openOverlay() {
     try {
         getSettings();
-        $('#cf-overlay')?.classList.add('cf-open');
+        const overlay = $('#cf-overlay');
+        if (!overlay) return;
+        overlay.style.display = 'flex';
+        overlay.classList.add('cf-open');
         document.body.classList.add('cf-overlay-open');
         renderFeed();
     } catch (err) {
@@ -373,7 +460,11 @@ function openOverlay() {
 }
 
 function closeOverlay() {
-    $('#cf-overlay')?.classList.remove('cf-open');
+    const overlay = $('#cf-overlay');
+    if (overlay) {
+        overlay.classList.remove('cf-open');
+        overlay.style.display = 'none';
+    }
     document.body.classList.remove('cf-overlay-open');
     closeEditor();
     setMenuOpen(false);
@@ -384,6 +475,7 @@ function buildUI() {
     if ($('#cf-overlay')) return;
 
     const root = el('div');
+    root.id = 'cf-root';
     root.innerHTML = `
       <button id="cf-fab" class="cf-fab" type="button" title="打开角色卡信息流">🎭</button>
       <div id="cf-toast" class="cf-toast" role="status"></div>
@@ -439,6 +531,18 @@ function buildUI() {
       </div>
     `;
     document.body.appendChild(root);
+
+    // 关键布局用内联样式再兜一次，防止主题把扩展样式覆盖掉
+    const overlay = $('#cf-overlay');
+    overlay.style.display = 'none';
+    const fab = $('#cf-fab');
+    fab.style.position = 'fixed';
+    fab.style.right = '14px';
+    fab.style.bottom = 'calc(88px + env(safe-area-inset-bottom))';
+    fab.style.zIndex = '45000';
+    $('#cf-toast').style.opacity = '0';
+    $('#cf-toast').style.transition = 'opacity .2s';
+    $('#cf-modal').style.display = 'none';
 }
 
 /** 在酒馆 ✨ 扩展菜单里加一个入口，比悬浮球更好找 */
@@ -530,13 +634,13 @@ function bindUI() {
 function init() {
     if (initialized) return;
     try {
+        injectStyles();
         getSettings();
         buildUI();
         bindUI();
         syncControls();
 
         if (!addMenuEntry()) {
-            // 扩展菜单可能还没渲染出来，稍后再试
             let tries = 0;
             const timer = setInterval(() => {
                 tries += 1;
@@ -556,7 +660,7 @@ function init() {
         }
 
         initialized = true;
-        console.log(LOG, `v${VERSION} ready`);
+        console.log(LOG, `v${VERSION} ready, characters=${getCharacters().length}`);
     } catch (err) {
         console.error(LOG, '初始化失败', err);
         toast('角色卡信息流初始化失败，请查看浏览器控制台');
@@ -567,6 +671,8 @@ async function boot() {
     if (booted) return;
     booted = true;
     console.log(LOG, `v${VERSION} loading`);
+
+    injectStyles();
 
     ST = await waitForSillyTavern();
     if (!ST) {
@@ -582,12 +688,10 @@ async function boot() {
     const et = ctx.event_types;
     if (es && et && et.APP_READY) {
         es.on(et.APP_READY, init);
-        // 兜底：页面已就绪而事件没来（部分版本）
         setTimeout(() => { if (!initialized) init(); }, 3000);
     } else {
         init();
     }
 }
 
-// 不在模块顶层抛错，避免一个异常导致整个扩展静默失效
 boot().catch((err) => console.error(LOG, 'boot failed', err));
