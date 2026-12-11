@@ -1,0 +1,10 @@
+{
+    "display_name": "角色卡信息流 Character Feed",
+    "loading_order": 100,
+    "js": "index.js",
+    "css": "style.css",
+    "author": "Doubao",
+    "version": "1.0.0",
+    "homePage": "https://github.com/yg0108011/SillyTavern-CharacterFeed",
+    "auto_update": false
+}
